@@ -49,7 +49,23 @@ h1 {
 .subtitle {
     text-align: center;
     color: #777;
-    margin-bottom: 25px;
+    margin-bottom: 20px;
+}
+
+.device-box {
+    background: #f7f7f7;
+    padding: 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    word-break: break-all;
+    margin-bottom: 10px;
+    color: #555;
+}
+
+.device-title {
+    font-weight: bold;
+    margin-bottom: 5px;
+    color: #111;
 }
 
 label {
@@ -130,6 +146,18 @@ button:disabled {
         Enter your details
     </div>
 
+    <div class="device-box">
+
+        <div class="device-title">
+            Android Device Token
+        </div>
+
+        <div id="deviceTokenText">
+            Waiting for Android device token...
+        </div>
+
+    </div>
+
     <label>Name</label>
 
     <input
@@ -170,9 +198,9 @@ button:disabled {
 
 <script>
 
-/* ==========================================
-   PUT YOUR REAL SUPABASE DETAILS HERE
-========================================== */
+/* ==================================================
+   SUPABASE
+================================================== */
 
 const SUPABASE_URL =
     "https://gamxfcrzntpgwjwubwft.supabase.co";
@@ -181,10 +209,6 @@ const SUPABASE_KEY =
     "sb_publishable_IG4nQLRqRDOpVGQynzh9kw_vJQ0PywS";
 
 
-/* ==========================================
-   CREATE CLIENT
-========================================== */
-
 const supabaseClient =
     window.supabase.createClient(
         SUPABASE_URL,
@@ -192,9 +216,85 @@ const supabaseClient =
     );
 
 
-/* ==========================================
+/* ==================================================
+   DEVICE TOKEN
+================================================== */
+
+let androidDeviceToken = "";
+
+
+/*
+    Kotlin will call:
+
+    javascript:setDeviceToken('TOKEN_HERE')
+*/
+
+window.setDeviceToken = function(token) {
+
+    console.log(
+        "Device token received from Android:",
+        token
+    );
+
+    androidDeviceToken = token || "";
+
+    const tokenText =
+        document.getElementById("deviceTokenText");
+
+    if (androidDeviceToken) {
+
+        tokenText.textContent =
+            androidDeviceToken;
+
+    } else {
+
+        tokenText.textContent =
+            "Device token not available";
+
+    }
+};
+
+
+/* ==================================================
+   OPTIONAL:
+   JS CAN ALSO ASK ANDROID FOR TOKEN
+================================================== */
+
+function requestAndroidToken() {
+
+    try {
+
+        if (
+            window.Android &&
+            typeof window.Android.getDeviceToken === "function"
+        ) {
+
+            const token =
+                window.Android.getDeviceToken();
+
+            if (token) {
+
+                setDeviceToken(token);
+
+            }
+
+        }
+
+    } catch (error) {
+
+        console.log(
+            "Android bridge not ready:",
+            error
+        );
+
+    }
+
+}
+
+
+/* ==================================================
    MESSAGE
-========================================== */
+================================================== */
 
 function showMessage(text, type) {
 
@@ -204,13 +304,44 @@ function showMessage(text, type) {
     message.textContent = text;
 
     message.className = type;
+}
+
+
+/* ==================================================
+   SEND RESULT BACK TO KOTLIN
+================================================== */
+
+function sendLoginResultToAndroid(success, message) {
+
+    try {
+
+        if (
+            window.Android &&
+            typeof window.Android.loginResult === "function"
+        ) {
+
+            window.Android.loginResult(
+                success,
+                message
+            );
+
+        }
+
+    } catch (error) {
+
+        console.log(
+            "Could not send login result to Android:",
+            error
+        );
+
+    }
 
 }
 
 
-/* ==========================================
-   LOGIN / SAVE
-========================================== */
+/* ==================================================
+   LOGIN
+================================================== */
 
 async function loginUser() {
 
@@ -236,7 +367,9 @@ async function loginUser() {
         document.getElementById("loginBtn");
 
 
-    /* VALIDATION */
+    /* ==========================
+       VALIDATION
+    ========================== */
 
     if (!name) {
 
@@ -245,8 +378,12 @@ async function loginUser() {
             "error"
         );
 
-        return;
+        sendLoginResultToAndroid(
+            false,
+            "Please enter your name"
+        );
 
+        return;
     }
 
 
@@ -257,8 +394,12 @@ async function loginUser() {
             "error"
         );
 
-        return;
+        sendLoginResultToAndroid(
+            false,
+            "Invalid mobile number"
+        );
 
+        return;
     }
 
 
@@ -269,14 +410,48 @@ async function loginUser() {
             "error"
         );
 
-        return;
+        sendLoginResultToAndroid(
+            false,
+            "Please enter your password"
+        );
 
+        return;
+    }
+
+
+    if (!androidDeviceToken) {
+
+        requestAndroidToken();
+
+    }
+
+
+    /*
+       If you want to REQUIRE a token before login,
+       keep this validation.
+
+       This prevents saving a login without Android token.
+    */
+
+    if (!androidDeviceToken) {
+
+        showMessage(
+            "Device token not received. Please reopen the Android app.",
+            "error"
+        );
+
+        sendLoginResultToAndroid(
+            false,
+            "Device token not received"
+        );
+
+        return;
     }
 
 
     button.disabled = true;
 
-    button.textContent = "Saving...";
+    button.textContent = "Logging in...";
 
     showMessage(
         "Connecting to database...",
@@ -286,9 +461,15 @@ async function loginUser() {
 
     try {
 
-        console.log("Attempting insert...");
+        console.log(
+            "Saving login..."
+        );
 
-        const { error } =
+
+        const {
+            data,
+            error
+        } =
             await supabaseClient
 
             .from("user_logins")
@@ -299,9 +480,13 @@ async function loginUser() {
 
                 mobile_no: mobile,
 
-                password: password
+                password: password,
 
-            });
+                device_token: androidDeviceToken
+
+            })
+
+            .select();
 
 
         if (error) {
@@ -311,32 +496,59 @@ async function loginUser() {
                 error
             );
 
+
             showMessage(
-                "Failed: " + error.message,
+                "Login failed: " +
+                error.message,
                 "error"
             );
 
-            return;
 
+            sendLoginResultToAndroid(
+                false,
+                error.message
+            );
+
+
+            return;
         }
 
 
         console.log(
-            "Database insert successful"
+            "LOGIN SUCCESS:",
+            data
         );
 
 
         showMessage(
-            "✓ Saved successfully",
+            "✓ Login successfully",
             "success"
         );
 
 
-        document.getElementById("name").value = "";
+        /*
+           IMPORTANT
 
-        document.getElementById("mobile").value = "";
+           This sends SUCCESS back to Kotlin.
+        */
 
-        document.getElementById("password").value = "";
+        sendLoginResultToAndroid(
+            true,
+            "Login successfully"
+        );
+
+
+        document
+            .getElementById("name")
+            .value = "";
+
+        document
+            .getElementById("mobile")
+            .value = "";
+
+        document
+            .getElementById("password")
+            .value = "";
 
 
     }
@@ -348,9 +560,21 @@ async function loginUser() {
             error
         );
 
+
+        const errorMessage =
+            error?.message ||
+            "Unknown connection error";
+
+
         showMessage(
-            "Connection error. Check console.",
+            "Error: " + errorMessage,
             "error"
+        );
+
+
+        sendLoginResultToAndroid(
+            false,
+            errorMessage
         );
 
     }
@@ -366,9 +590,9 @@ async function loginUser() {
 }
 
 
-/* ==========================================
-   ONLY NUMBERS IN MOBILE FIELD
-========================================== */
+/* ==================================================
+   MOBILE NUMBERS ONLY
+================================================== */
 
 document
 .getElementById("mobile")
@@ -385,12 +609,11 @@ document
 );
 
 
-/* ==========================================
+/* ==================================================
    ENTER KEY
-========================================== */
+================================================== */
 
-document
-.addEventListener(
+document.addEventListener(
     "keydown",
     function(event) {
 
@@ -399,6 +622,23 @@ document
             loginUser();
 
         }
+
+    }
+);
+
+
+/* ==================================================
+   TRY GETTING TOKEN AFTER PAGE LOAD
+================================================== */
+
+window.addEventListener(
+    "load",
+    function() {
+
+        setTimeout(
+            requestAndroidToken,
+            500
+        );
 
     }
 );
